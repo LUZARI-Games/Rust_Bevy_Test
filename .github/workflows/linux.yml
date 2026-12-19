@@ -1,0 +1,31 @@
+name: Hangar 07 Linux
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hangar-linux
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo test --release --locked
+          cargo build --release --locked
+          bash release.sh
+      - name: Publish tested Linux update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="h07-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" release.txt hangar.cfg hangar07.gz --target "$GITHUB_SHA" --latest --title "Hangar 07 / $tag" --notes "Linux x86_64 / $GITHUB_SHA"

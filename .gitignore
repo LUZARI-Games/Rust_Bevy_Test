@@ -1,0 +1,11 @@
+/target/
+/dist/
+/*.tar.gz
+/gh
+/repo.txt
+/hangar07
+/hangar07.gz
+/installed.txt
+/release.txt
+/*.previous
+/.patch*
