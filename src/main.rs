@@ -1,3 +1,6 @@
+mod combat;
+mod shooter;
+use shooter::Gun;
 mod options;
 use options::{Menu, Page};
 mod sim;
@@ -145,7 +148,8 @@ fn main() {
         })
         .insert_resource(Menu::load(path.with_file_name("preferences.ini")))
         .init_resource::<Patch>()
-        .add_systems(Startup, build)
+        .init_resource::<Gun>()
+        .add_systems(Startup, (build, shooter::build))
         .add_systems(
             Update,
             (
@@ -154,6 +158,8 @@ fn main() {
                 update_key,
                 tick,
                 render,
+                shooter::animate,
+                shooter::overlay,
                 ui,
                 options::draw,
             )
@@ -225,6 +231,7 @@ fn build(
         Transform::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: 1.26,
+            near: 0.025,
             ..default()
         }),
     ));
@@ -278,6 +285,8 @@ fn build(
     }
 }
 fn tick(
+    mut gun: ResMut<Gun>,
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     menu: Res<Menu>,
     mut game: ResMut<Game>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
@@ -304,11 +313,16 @@ fn tick(
     if keys.just_pressed(KeyCode::F1) {
         g.hud = !g.hud
     }
-    if menu.page == Page::Off && keys.just_pressed(KeyCode::KeyR) && n.host {
+    if menu.page == Page::Off && keys.just_pressed(KeyCode::Enter) && !menu.changed_page && n.host {
         n.reset();
         g.pitch = 0.;
     }
+    let epoch = n.epoch;
     n.update();
+    if n.epoch != epoch {
+        g.pitch = 0.;
+    }
+    gun.reset(n.epoch);
     if n.cfg != old {
         g.revision += 1;
         println!("LIVE {} / {:?}", g.revision, n.cfg);
@@ -325,7 +339,8 @@ fn tick(
     let dt = time.delta_secs().min(0.1);
     let mut dir = Vec3::ZERO;
     let mut jump = false;
-    if window.focused && menu.page == Page::Off && !menu.changed_page {
+    let input = window.focused && menu.page == Page::Off && !menu.changed_page && n.arena.end == 0;
+    if input {
         let axis = |a, b| keys.pressed(a) as i8 as f32 - keys.pressed(b) as i8 as f32;
         let delta = if cursor.visible {
             Vec2::ZERO
@@ -363,8 +378,23 @@ fn tick(
             &n.cfg,
         );
     }
-    camera.translation = Vec3::new(p.x, p.y + 1.66, p.z);
-    camera.rotation = Quat::from_euler(EulerRot::YXZ, p.yaw, g.pitch, 0.);
+    gun.update(
+        g,
+        dt,
+        input && !cursor.visible,
+        &keys,
+        &mouse,
+        scroll.delta.y,
+        dir.length_squared() > 0. || jump,
+    );
+    let p = g.net.me;
+    camera.translation = Vec3::new(p.x, p.y + 1.66 - gun.death * 1.35, p.z);
+    camera.rotation = Quat::from_euler(
+        EulerRot::YXZ,
+        p.yaw,
+        g.pitch - gun.death * 0.23,
+        gun.death * 1.24,
+    );
 }
 fn render(
     g: Res<Game>,
@@ -425,6 +455,7 @@ fn render(
     }
 }
 fn ui(
+    gun: Res<Gun>,
     menu: Res<Menu>,
     patch: Res<Patch>,
     g: Res<Game>,
@@ -450,32 +481,16 @@ fn ui(
         let t = |a: &'static str, b: &'static str| menu.prefs.tr(a, b);
         let value = match h.0 {
             0 => {
-                let pads = n.pads();
-                let msg = if n.won {
-                    t(
-                        "Cleared!   /   Host: R to restart",
-                        "Ziel erreicht!   /   R am Host startet neu",
-                    )
-                } else if n.open {
-                    t(
-                        "Gate open   /   Both enter the exit",
-                        "Tor offen   /   Beide ins Ziel",
-                    )
-                } else if pads[0] {
-                    t("A active   /   Stand on B", "A aktiv   /   B besetzen")
-                } else if pads[1] {
-                    t("B active   /   Stand on A", "B aktiv   /   A besetzen")
-                } else {
-                    t(
-                        "Stand on both pads together",
-                        "Beide Platten gleichzeitig besetzen",
-                    )
-                };
+                let left = n.arena.guards.iter().filter(|g| g.hp > 0).count();
                 format!(
-                    "HANGAR  07   /   {}   /   v{}\n{}",
+                    "HANGAR 07    /    {}    /    {}  {} / 5\n{}",
                     if n.host { "HOST" } else { t("GUEST", "GAST") },
-                    env!("CARGO_PKG_VERSION"),
-                    msg
+                    t("GUARDS", "WACHEN"),
+                    left,
+                    t(
+                        "Clear the hangar   /   Enter: host restart",
+                        "Halle sichern   /   Enter: Host-Neustart"
+                    )
                 )
             }
             1 => format!(
@@ -500,14 +515,28 @@ fn ui(
                 n.cfg.speed
             ),
             2 => format!(
-                "{}   WASD   Shift   {}   F1 HUD   U Update   {}",
-                if cursor.visible {
-                    t("Click to look", "Klick  Maus fangen")
+                "HP {:03}    /    {}    {} / {}    {}    {}\n{}    1 / 2    {}    R {}    U Update",
+                n.arena.hp[(!n.host) as usize],
+                if gun.weapon == 0 {
+                    "MG-30"
                 } else {
-                    t("Esc  Menu", "Esc  Menue")
+                    t("PISTOL", "PISTOLE")
                 },
-                t("Space", "Leertaste"),
-                options::status(&patch.status, menu.prefs.de)
+                gun.ammo[gun.weapon],
+                combat::MAG[gun.weapon],
+                if gun.reload > 0. {
+                    t("RELOADING", "NACHLADEN")
+                } else {
+                    ""
+                },
+                options::status(&patch.status, menu.prefs.de),
+                if cursor.visible {
+                    t("Click to aim", "Klick zum Zielen")
+                } else {
+                    t("LMB Fire    RMB Aim", "LMT Feuer   RMT Zielen")
+                },
+                t("Wheel", "Mausrad"),
+                t("Reload", "Nachladen")
             ),
             _ => continue,
         };
@@ -685,7 +714,9 @@ mod geometry_tests {
         let axes = |t: &Transform| Vec3::AXES.map(|axis| t.rotation * axis);
         let (u, v) = (axes(a), axes(b));
         let span = |axis: Vec3, basis: &[Vec3; 3], size: Vec3| {
-            (0..3).map(|k: usize| axis.dot(basis[k]).abs() * size[k] * 0.5).sum::<f32>()
+            (0..3)
+                .map(|k: usize| axis.dot(basis[k]).abs() * size[k] * 0.5)
+                .sum::<f32>()
         };
         // All scenery is either axis-aligned or tilted around X by the ramp angle.
         (0..3).any(|i: usize| {
@@ -693,7 +724,8 @@ mod geometry_tests {
                 && (delta.dot(u[i]).abs() - (a.scale[i] - b.scale[i]).abs() * 0.5).abs() < EPS
                 && (0..3).filter(|&j| j != i).all(|j| {
                     [u[j], v[j]].into_iter().all(|axis| {
-                        delta.dot(axis).abs() + EPS < span(axis, &u, a.scale) + span(axis, &v, b.scale)
+                        delta.dot(axis).abs() + EPS
+                            < span(axis, &u, a.scale) + span(axis, &v, b.scale)
                     })
                 })
         })

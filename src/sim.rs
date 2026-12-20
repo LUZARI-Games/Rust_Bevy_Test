@@ -1,3 +1,4 @@
+use crate::combat::{Arena, Shot};
 use std::{
     io,
     net::{SocketAddr, UdpSocket},
@@ -132,6 +133,8 @@ impl Player {
 }
 pub struct Link {
     pub cfg: Layout,
+    pub arena: Arena,
+    pub shot: Shot,
     sock: UdpSocket,
     peer: Option<SocketAddr>,
     pub host: bool,
@@ -152,6 +155,8 @@ impl Link {
         sock.set_nonblocking(true)?;
         Ok(Self {
             cfg: Layout::read(DEFAULT_CFG).unwrap(),
+            arena: Arena::default(),
+            shot: Shot::default(),
             sock,
             host,
             peer: server,
@@ -169,6 +174,8 @@ impl Link {
     pub fn reset(&mut self) {
         if self.host {
             self.epoch = self.epoch.wrapping_add(1);
+            self.arena = Arena::default();
+            self.shot = Shot::default();
             self.me = Player::spawn(true);
             self.other = None;
             self.open = false;
@@ -205,8 +212,8 @@ impl Link {
                 continue;
             };
             let f: Vec<_> = s.split_ascii_whitespace().collect();
-            if f.len() != if self.host { 9 } else { 42 }
-                || f[0] != if self.host { "H07C" } else { "H07S" }
+            if f.len() != if self.host { 13 } else { 104 }
+                || f[0] != if self.host { "H08C" } else { "H08S" }
             {
                 continue;
             }
@@ -231,6 +238,10 @@ impl Link {
                 else {
                     continue;
                 };
+                let Some(arena) = Arena::decode(&f[42..]) else {
+                    continue;
+                };
+                self.arena = arena;
                 self.cfg = layout;
             }
             self.peer = Some(addr);
@@ -242,10 +253,30 @@ impl Link {
             if !self.host {
                 if self.epoch != e {
                     self.me = Player::spawn(false);
-                    self.epoch = e
+                    self.epoch = e;
+                    self.shot = Shot::default();
                 }
                 self.open = f[7] == "1";
                 self.won = f[8] == "1";
+            }
+            if self.host {
+                let (Ok(id), Ok(weapon), Ok(yaw), Ok(pitch)) = (
+                    f[9].parse(),
+                    f[10].parse(),
+                    f[11].parse::<f32>(),
+                    f[12].parse::<f32>(),
+                ) else {
+                    continue;
+                };
+                if weapon > 1 || !yaw.is_finite() || pitch.abs() > 1.6 || !pitch.is_finite() {
+                    continue;
+                }
+                self.arena.remote = Shot {
+                    id,
+                    weapon,
+                    yaw,
+                    pitch,
+                };
             }
             self.other = Some(Player {
                 x,
@@ -266,7 +297,7 @@ impl Link {
                 let p = self.me;
                 let mut msg = format!(
                     "{} {} {} {} {} {} {} {} {}",
-                    if self.host { "H07S" } else { "H07C" },
+                    if self.host { "H08S" } else { "H08C" },
                     self.seq,
                     self.epoch,
                     p.x,
@@ -279,6 +310,10 @@ impl Link {
                 if self.host {
                     msg.push(' ');
                     msg.push_str(&self.cfg.wire());
+                    self.arena.encode(&mut msg);
+                } else {
+                    let s = self.shot;
+                    msg.push_str(&format!(" {} {} {} {}", s.id, s.weapon, s.yaw, s.pitch));
                 }
                 let _ = self.sock.send_to(msg.as_bytes(), peer);
             }
