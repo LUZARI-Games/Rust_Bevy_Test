@@ -253,7 +253,7 @@ impl Arena {
         self.seen[id] = s.id;
         self.hostile[id] = true;
         self.delay[id] = RATE[s.weapon];
-        let o = feet(p) + Vec3::Y * 1.66;
+        let o = feet(p) + Vec3::Y * p.eye_height();
         let d = Quat::from_euler(EulerRot::YXZ, s.yaw, s.pitch, 0.) * Vec3::NEG_Z;
         let mut nearest = cover(o, d, c, open);
         let mut hit = None;
@@ -320,7 +320,7 @@ impl Arena {
             g.clock -= dt;
             let eye = g.pos + Vec3::Y * 1.62;
             let visible = |p: Player| {
-                let v = feet(p) + Vec3::Y * 1.58 - eye;
+                let v = feet(p) + Vec3::Y * (p.eye_height() - 0.08) - eye;
                 let range = if g.state == PATROL { 10.5 } else { 24. };
                 v.length() < range
                     && (g.state >= STOP
@@ -521,6 +521,42 @@ mod tests {
         a.guards[0].pos = at(p.x, 7.);
         a.guards[0].yaw = std::f32::consts::PI;
         (a, Layout::read(DEFAULT_CFG).unwrap(), p)
+    }
+    #[test]
+    fn crouch_breaks_sight_and_blocks_shots() {
+        let (mut a, mut c, mut p) = setup();
+        c.boxes[0] = [p.x, 10., 1., 1., 1.4];
+        let guard = a.guards[0].pos + Vec3::Y * 1.62;
+        let visible = |p: Player| {
+            sees(
+                guard,
+                feet(p) + Vec3::Y * (p.eye_height() - 0.08),
+                &c,
+                false,
+            )
+        };
+        assert!(visible(p));
+        p.stance(true, 0.09);
+        assert!((p.crouch - 0.5).abs() < 0.01);
+        p.stance(true, 0.1);
+        assert!(!visible(p));
+        a.step([Some(p), None], 0.01, &c, false);
+        assert_eq!(a.guards[0].state, PATROL);
+        a.shoot(
+            0,
+            p,
+            Shot {
+                id: 1,
+                pitch: 0.15,
+                ..default()
+            },
+            &c,
+            false,
+        );
+        assert_eq!(a.guards[0].hp, 100);
+        p.stance(false, 0.2);
+        assert!(visible(p));
+        assert_eq!(p.crouch, 0.);
     }
     #[test]
     fn damage_and_cover() {

@@ -142,7 +142,7 @@ impl Gun {
                     yaw: n.me.yaw,
                     pitch: g.pitch,
                 };
-                let o = feet(n.me) + Vec3::Y * 1.66;
+                let o = feet(n.me) + Vec3::Y * n.me.eye_height();
                 let d = Quat::from_euler(EulerRot::YXZ, n.me.yaw, g.pitch, 0.) * Vec3::NEG_Z;
                 self.impact = o + d * (cover(o, d, &n.cfg, n.open) - 0.02);
                 if n.host {

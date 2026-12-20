@@ -84,8 +84,17 @@ pub struct Player {
     pub z: f32,
     pub yaw: f32,
     pub vy: f32,
+    pub crouch: f32,
 }
 impl Player {
+    pub fn eye_height(&self) -> f32 {
+        1.66 - 0.64 * self.crouch
+    }
+    pub fn stance(&mut self, down: bool, dt: f32) {
+        let change = dt / 0.18;
+        self.crouch = (self.crouch + if down { change } else { -change }).clamp(0., 1.);
+    }
+
     pub fn spawn(host: bool) -> Self {
         Self {
             x: if host { -1.2 } else { 1.2 },
@@ -211,9 +220,16 @@ impl Link {
             let Ok(s) = std::str::from_utf8(&buf[..n]) else {
                 continue;
             };
-            let f: Vec<_> = s.split_ascii_whitespace().collect();
+            let mut f: Vec<_> = s.split_ascii_whitespace().collect();
+            let Some(crouch) = f
+                .pop()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| (0.0..=1.).contains(v))
+            else {
+                continue;
+            };
             if f.len() != if self.host { 13 } else { 104 }
-                || f[0] != if self.host { "H08C" } else { "H08S" }
+                || f[0] != if self.host { "H09C" } else { "H09S" }
             {
                 continue;
             }
@@ -284,6 +300,7 @@ impl Link {
                 z,
                 yaw,
                 vy: 0.,
+                crouch,
             });
         }
         if self.host {
@@ -297,7 +314,7 @@ impl Link {
                 let p = self.me;
                 let mut msg = format!(
                     "{} {} {} {} {} {} {} {} {}",
-                    if self.host { "H08S" } else { "H08C" },
+                    if self.host { "H09S" } else { "H09C" },
                     self.seq,
                     self.epoch,
                     p.x,
@@ -315,6 +332,7 @@ impl Link {
                     let s = self.shot;
                     msg.push_str(&format!(" {} {} {} {}", s.id, s.weapon, s.yaw, s.pitch));
                 }
+                msg.push_str(&format!(" {:.3}", p.crouch));
                 let _ = self.sock.send_to(msg.as_bytes(), peer);
             }
         }
@@ -371,10 +389,12 @@ mod tests {
         sync(&mut a, &mut b);
         assert_eq!(b.arena.guards[0].hp, 0);
         assert_eq!(b.arena.feedback[1], 4);
+        b.me.crouch = 1.;
         a.cfg.speed = 7.;
         a.cfg.boxes[1][4] = 3.5;
         sync(&mut a, &mut b);
         assert_eq!(a.cfg, b.cfg);
+        assert_eq!(a.other.unwrap().crouch, 1.);
         a.me = Player {
             x: -7.,
             z: -6.,

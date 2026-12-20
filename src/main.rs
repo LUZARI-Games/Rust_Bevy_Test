@@ -353,8 +353,12 @@ fn tick(
         p.yaw += axis(KeyCode::ArrowLeft, KeyCode::ArrowRight) * dt * 2. - delta.x;
         g.pitch = (g.pitch + axis(KeyCode::ArrowUp, KeyCode::ArrowDown) * dt * 1.6 - delta.y)
             .clamp(-1.51, 1.51);
+        let duck = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+        p.stance(duck, dt);
         let speed = n.cfg.speed
-            * if keys.pressed(KeyCode::ShiftLeft) {
+            * if duck || p.crouch > 0. {
+                1. - 0.52 * p.crouch
+            } else if keys.pressed(KeyCode::ShiftLeft) {
                 1.65
             } else {
                 1.
@@ -392,7 +396,11 @@ fn tick(
         dir.length_squared() > 0. || jump,
     );
     let p = g.net.me;
-    camera.translation = Vec3::new(p.x, p.y + 1.66 - gun.death * 1.35, p.z);
+    camera.translation = Vec3::new(
+        p.x,
+        p.y + 0.31 + (p.eye_height() - 0.31) * (1. - gun.death),
+        p.z,
+    );
     camera.rotation = Quat::from_euler(
         EulerRot::YXZ,
         p.yaw,
@@ -426,7 +434,7 @@ fn render(
         } else {
             now.lerp(v, 1. - (-28. * time.delta_secs()).exp())
         };
-        (pos, Quat::from_rotation_y(p.yaw))
+        (pos, Quat::from_rotation_y(p.yaw), p.crouch)
     });
     *last = pilot.map(|p| p.0);
     for (part, mut t, mut vis, mut m) in &mut parts {
@@ -447,9 +455,20 @@ fn render(
             Part::Plate(i) => m.0 = pal.0[if pads[i] || n.open { 6 } else { 4 + i }].clone(),
             Part::Lamp => m.0 = pal.0[if n.open { 6 } else { 4 }].clone(),
             Part::Pilot(offset) => {
-                if let Some((v, r)) = pilot {
+                if let Some((v, r, crouch)) = pilot {
                     *vis = Visibility::Visible;
-                    t.translation = v + r * offset;
+                    let mut pose = offset;
+                    if offset.y < 0.6 {
+                        t.scale.y = 0.7 - 0.46 * crouch;
+                        pose.y = t.scale.y * 0.5;
+                        pose.z -= 0.075 * crouch;
+                    } else {
+                        pose.y -= 0.64 * crouch;
+                        if offset.y < 1.1 {
+                            pose.y += 0.12 * crouch;
+                        }
+                    }
+                    t.translation = v + r * pose;
                     t.rotation = r;
                 } else {
                     *vis = Visibility::Hidden;
@@ -519,7 +538,7 @@ fn ui(
                 n.cfg.speed
             ),
             2 => format!(
-                "HP {:03}    /    {}    {} / {}    {}    {}\n{}    1 / 2    {}    R {}    U Update",
+                "HP {:03}    /    {}    {} / {}    {}    {}\n{}    1 / 2    {}    R {}    {}    U Update",
                 n.arena.hp[(!n.host) as usize],
                 if gun.weapon == 0 {
                     "MG-30"
@@ -540,7 +559,7 @@ fn ui(
                     t("LMB Fire    RMB Aim", "LMT Feuer   RMT Zielen")
                 },
                 t("Wheel", "Mausrad"),
-                t("Reload", "Nachladen")
+                t("Reload", "Nachladen"), if n.me.crouch>0. {t("[CROUCHED]","[GEDUCKT]")}else{t("Ctrl Crouch","Strg Ducken")}
             ),
             _ => continue,
         };
