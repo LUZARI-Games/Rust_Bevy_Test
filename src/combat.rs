@@ -54,6 +54,7 @@ pub struct Arena {
     pub hits: [u32; 2],
     pub feedback: [u8; 2],
     seen: [u32; 2],
+    hostile: [bool; 2],
     delay: [f32; 2],
     pub remote: Shot,
 }
@@ -88,6 +89,7 @@ impl Default for Arena {
             hits: [0; 2],
             feedback: [0; 2],
             seen: [0; 2],
+            hostile: [false; 2],
             delay: [0.; 2],
             remote: default(),
         }
@@ -245,6 +247,7 @@ impl Arena {
             return;
         }
         self.seen[id] = s.id;
+        self.hostile[id] = true;
         self.delay[id] = RATE[s.weapon];
         let o = feet(p) + Vec3::Y * 1.66;
         let d = Quat::from_euler(EulerRot::YXZ, s.yaw, s.pitch, 0.) * Vec3::NEG_Z;
@@ -327,11 +330,14 @@ impl Arena {
                 .find(|&k| players[k].is_some_and(visible));
             if let Some(k) = target {
                 let p = feet(players[k].unwrap());
+                if self.hostile[k] && g.target == k && matches!(g.state, STOP | ARREST) {
+                    g.set(FIRE, 0.42);
+                }
                 let v = p - g.pos;
                 if g.state <= SEARCH || g.target != k {
                     g.target = k;
                     g.hold = p;
-                    if g.angry {
+                    if g.angry || self.hostile[k] {
                         g.set(FIRE, 0.45)
                     } else {
                         g.set(STOP, 1.65)
@@ -344,6 +350,7 @@ impl Arena {
                         g.hold = p
                     } else if p.distance(g.hold) > 0.42 {
                         g.angry = true;
+                        self.hostile[k] = true;
                         g.set(FIRE, 0.28)
                     } else if g.clock <= 0. {
                         g.set(ARREST, 0.8)
@@ -352,6 +359,7 @@ impl Arena {
                 if g.state == ARREST {
                     if p.distance(g.hold) > 0.42 {
                         g.angry = true;
+                        self.hostile[k] = true;
                         g.set(FIRE, 0.28)
                     } else if v.length() < 1.45 && g.clock <= 0. {
                         self.end = 2
@@ -362,11 +370,11 @@ impl Arena {
                 if g.state == FIRE && g.clock <= 0. {
                     g.flash = 0.09;
                     g.shots += 1;
-                    g.clock = 0.92 + i as f32 * 0.087;
+                    g.clock = 1.15 + i as f32 * 0.095;
                     let moving = p.distance(g.hold) > 0.8;
                     g.hold = p;
                     if !moving || g.shots % 3 != 1 {
-                        self.hp[k] = (self.hp[k] - 12).max(0);
+                        self.hp[k] = (self.hp[k] - 10).max(0);
                         if self.hp[k] == 0 {
                             self.end = 1
                         }
@@ -374,7 +382,7 @@ impl Arena {
                 }
             } else {
                 if g.state >= STOP {
-                    if g.state == STOP && g.clock < 1.1 {
+                    if g.state == ARREST || (g.state == STOP && g.clock < 1.1) {
                         g.angry = true
                     }
                     g.set(SEARCH, 7.)
@@ -560,5 +568,57 @@ mod tests {
         let b = Arena::decode(&s.split_whitespace().collect::<Vec<_>>()).unwrap();
         assert_eq!(b.guards[0].hp, 0);
         assert_eq!(b.feedback[1], 4);
+    }
+}
+
+#[cfg(test)]
+mod encounters {
+    use super::*;
+    #[test]
+    fn heard_shot_means_investigate_then_fire_not_arrest() {
+        let c = Layout::read(crate::sim::DEFAULT_CFG).unwrap();
+        let p = Player::spawn(true);
+        let mut a = Arena::default();
+        a.guards[0].pos = at(p.x, 7.);
+        a.guards[0].yaw = 0.;
+        a.shoot(
+            0,
+            p,
+            Shot {
+                id: 1,
+                yaw: 1.6,
+                ..default()
+            },
+            &c,
+            false,
+        );
+        assert_eq!(a.guards[0].state, SEARCH);
+        for _ in 0..15 {
+            a.step([Some(p), None], 0.025, &c, false);
+        }
+        assert_eq!(a.guards[0].state, FIRE);
+    }
+    #[test]
+    fn last_guard_finishes_the_round() {
+        let mut a = Arena::default();
+        let c = Layout::read(crate::sim::DEFAULT_CFG).unwrap();
+        let p = Player::spawn(true);
+        for g in &mut a.guards[1..] {
+            g.hp = 0
+        }
+        a.guards[0].pos = at(p.x, 7.);
+        a.shoot(
+            0,
+            p,
+            Shot {
+                id: 1,
+                weapon: 1,
+                ..default()
+            },
+            &c,
+            false,
+        );
+        a.step([Some(p), None], 0.025, &c, false);
+        assert_eq!(a.end, 3);
     }
 }

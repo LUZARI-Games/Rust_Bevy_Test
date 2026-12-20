@@ -19,6 +19,7 @@ pub struct Gun {
     epoch: u32,
     walk: f32,
     pub active: bool,
+    pub block_trigger: bool,
     aim: f32,
     impact: Vec3,
     swap: f32,
@@ -42,6 +43,7 @@ impl Default for Gun {
             epoch: 0,
             walk: 0.,
             active: false,
+            block_trigger: false,
             aim: 0.,
             impact: Vec3::ZERO,
             swap: 0.,
@@ -60,6 +62,7 @@ impl Gun {
         g: &mut Game,
         dt: f32,
         input: bool,
+        captured: bool,
         keys: &ButtonInput<KeyCode>,
         mouse: &ButtonInput<MouseButton>,
         scroll: f32,
@@ -68,6 +71,9 @@ impl Gun {
         let n = &mut g.net;
         let id = (!n.host) as usize;
         let live = input && n.arena.end == 0;
+        if captured && !mouse.pressed(MouseButton::Left) {
+            self.block_trigger = false
+        }
         self.active |= moving || n.other.is_some_and(|p| p.z != 11. || p.x != 1.2);
         for t in [
             &mut self.delay,
@@ -120,6 +126,8 @@ impl Gun {
             if self.reload <= 0.
                 && self.delay <= 0.
                 && self.ammo[w] > 0
+                && captured
+                && !self.block_trigger
                 && (mouse.just_pressed(MouseButton::Left)
                     || w == 0 && mouse.pressed(MouseButton::Left))
             {
@@ -153,7 +161,9 @@ impl Gun {
                     n.arena.shoot(1, p, s, &n.cfg, n.open)
                 }
             }
-            if self.active {
+            if !self.active {
+                n.arena.step([None, None], dt, &n.cfg, n.open)
+            } else {
                 n.arena.step([Some(n.me), n.other], dt, &n.cfg, n.open);
                 if n.arena.end == 3 {
                     n.open = true;
@@ -519,7 +529,7 @@ pub fn animate(
     let rot = camera.rotation
         * Quat::from_euler(
             EulerRot::YXZ,
-            0.19 * (1. - ads),
+            0.24 * (1. - ads),
             gun.kick * 1.6 - lower * 0.47 + 0.07 * (1. - ads),
             lower * -0.74,
         );

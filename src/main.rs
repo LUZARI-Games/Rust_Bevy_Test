@@ -327,6 +327,9 @@ fn tick(
         g.revision += 1;
         println!("LIVE {} / {:?}", g.revision, n.cfg);
     }
+    if cursor.visible || menu.changed_page {
+        gun.block_trigger = true;
+    }
     if menu.page == Page::Off && mouse.just_pressed(MouseButton::Left) && window.focused {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
@@ -381,7 +384,8 @@ fn tick(
     gun.update(
         g,
         dt,
-        input && !cursor.visible,
+        input,
+        !cursor.visible,
         &keys,
         &mouse,
         scroll.delta.y,

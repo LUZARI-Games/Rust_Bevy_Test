@@ -358,6 +358,19 @@ mod tests {
         sync(&mut a, &mut b);
         assert!(a.other.is_some() && b.other.is_some());
         assert!(!b.open);
+        b.shot = Shot {
+            id: 1,
+            weapon: 1,
+            yaw: 0.,
+            pitch: 0.,
+        };
+        sync(&mut a, &mut b);
+        a.arena.guards[0].pos.x = 1.2;
+        a.arena
+            .shoot(1, a.other.unwrap(), a.arena.remote, &a.cfg, false);
+        sync(&mut a, &mut b);
+        assert_eq!(b.arena.guards[0].hp, 0);
+        assert_eq!(b.arena.feedback[1], 4);
         a.cfg.speed = 7.;
         a.cfg.boxes[1][4] = 3.5;
         sync(&mut a, &mut b);
