@@ -193,161 +193,18 @@ fn build(
             })
         })
         .collect();
-    let mut block =
-        |x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, m: usize, rx: f32, part: Option<Part>| {
-            let mut e = c.spawn((
-                Mesh3d(cube.clone()),
-                MeshMaterial3d(pal[m].clone()),
-                Transform::from_xyz(x, y, z)
-                    .with_scale(Vec3::new(w, h, d))
-                    .with_rotation(Quat::from_rotation_x(rx)),
-            ));
-            if let Some(p) = part {
-                e.insert(p);
-            }
-        };
-    macro_rules! b {
-        ($x:expr,$y:expr,$z:expr,$w:expr,$h:expr,$d:expr,$m:expr) => {
-            block($x, $y, $z, $w, $h, $d, $m, 0., None)
-        };
-    }
-    b!(0., -0.18, 0., 20., 0.36, 28., 0);
-    for i in -9..=9 {
-        b!(i as f32, 0.001, 0., 0.012, 0.002, 28., 3);
-    }
-    for i in -13..=13 {
-        b!(0., 0.003, i as f32, 20., 0.002, 0.012, 3);
-    }
-    for s in [-1., 1.] {
-        b!(0., 3.5, s * 14.15, 20., 7., 0.3, 1);
-        b!(s * 10.15, 3.5, 0., 0.3, 7., 28., 1);
-        b!(s * 9.97, 0.42, 0., 0.08, 0.84, 28., 2);
-        b!(s * 9.95, 4.7, 0., 0.1, 0.32, 28., 3);
-        b!(s * 6.25, 3.5, -10.5, 7.5, 7., 0.6, 1);
-        b!(s * 2.7, 2., -10.13, 0.4, 4., 0.15, 2);
-        b!(s * 1.98, 0.01, -11.8, 0.07, 0.02, 4., 7);
-        b!(s * 7., 1., -6.5, 4., 2., 7., 3);
-        b!(s * 7., 1.98, -6.5, 4.01, 0.04, 7., 1);
-        let a = 0.25f32.atan();
-        block(s * 7., 0.94, 1., 4., 0.116, 8.246, 1, a, None);
-        for x in [5.12, 8.88] {
-            block(s * x, 1.012, 1., 0.09, 0.012, 8.24, 2, a, None);
+    scene_blocks(|x, y, z, w, h, d, m, rx, part| {
+        let mut e = c.spawn((
+            Mesh3d(cube.clone()),
+            MeshMaterial3d(pal[m].clone()),
+            Transform::from_xyz(x, y, z)
+                .with_scale(Vec3::new(w, h, d))
+                .with_rotation(Quat::from_rotation_x(rx)),
+        ));
+        if let Some(p) = part {
+            e.insert(p);
         }
-        for n in 0..8 {
-            let z = n as f32 - 2.5;
-            block(s * 7., floor(7., z) + 0.01, z, 3.7, 0.01, 0.045, 3, a, None);
-        }
-        let col = if s < 0. { 4 } else { 5 };
-        for k in 0..7 {
-            b!(s * 7., 0.012, 5.6 + k as f32 * 0.8, 0.12, 0.01, 0.45, col);
-        }
-        b!(s * 7., 3.9, -10.15, 2.7, 3.55, 0.12, 2);
-        b!(s * 7., 5.72, -10.14, 2.7, 0.09, 0.14, col);
-        // Geometric A and B beacons
-        let rows = if s < 0. {
-            [14, 17, 17, 31, 17, 17, 17]
-        } else {
-            [30, 17, 17, 30, 17, 17, 30]
-        };
-        for (i, row) in rows.iter().enumerate() {
-            for j in 0..5 {
-                if row & (16 >> j) != 0 {
-                    b!(
-                        s * 7. + (j - 2) as f32 * 0.32,
-                        4.91 - i as f32 * 0.32,
-                        -10.06,
-                        0.323,
-                        0.323,
-                        0.06,
-                        col
-                    );
-                }
-            }
-        }
-        b!(s * 7., 2.024, -6., 2.8, 0.048, 2.8, 8);
-        block(
-            s * 7.,
-            2.056,
-            -6.,
-            2.5,
-            0.022,
-            2.5,
-            col,
-            0.,
-            Some(Part::Plate(if s < 0. { 0 } else { 1 })),
-        );
-        for n in 0..5 {
-            b!(s * 7., 2.07, -6.8 + n as f32 * 0.4, 1.7, 0.01, 0.055, 2);
-        }
-    }
-    for i in -2..=2 {
-        let z = i as f32 * 5.;
-        for s in [-1., 1.] {
-            b!(s * 9.92, 3.6, z, 0.18, 7.2, 0.38, 2);
-            b!(s * 9.79, 4., z, 0.08, 2., 0.12, 7);
-        }
-        b!(0., 7.1, z, 20., 0.36, 0.48, 2);
-        b!(0., 6.9, z, 8., 0.06, 0.16, 7);
-    }
-    b!(0., 5.5, -10.5, 5., 3., 0.6, 2);
-    block(0., 2., -10.5, 5., 4., 0.4, 3, 0., Some(Part::Door));
-    block(0., 4.22, -10.16, 4.6, 0.115, 0.15, 4, 0., Some(Part::Lamp));
-    for (i, row) in [0b1110111, 0b1010001, 0b1010010, 0b1010010, 0b1110010]
-        .iter()
-        .enumerate()
-    {
-        for j in 0..7 {
-            if row & (64 >> j) != 0 {
-                b!(
-                    (j - 3) as f32 * 0.24,
-                    5.95 - i as f32 * 0.24,
-                    -10.15,
-                    0.245,
-                    0.245,
-                    0.11,
-                    7
-                );
-            }
-        }
-    }
-    b!(0., 0.008, -12.7, 4.4, 0.016, 2.1, 6);
-    for i in 0..6 {
-        for j in 0..3 {
-            block(
-                0.,
-                0.,
-                0.,
-                1.,
-                1.,
-                1.,
-                [3, 1, 9][j],
-                0.,
-                Some(Part::Box(i, j as u8)),
-            );
-        }
-    }
-    for (x, y, z, w, h, d, m) in [
-        (0., 1., 0., 0.54, 0.75, 0.36, 2),
-        (0., 1.59, 0., 0.46, 0.44, 0.46, 1),
-        (0., 1.61, -0.23, 0.41, 0.17, 0.05, 8),
-        (0., 1.22, 0., 0.56, 0.12, 0.4, 5),
-        (-0.15, 0.35, 0., 0.21, 0.7, 0.26, 3),
-        (0.15, 0.35, 0., 0.21, 0.7, 0.26, 3),
-        (-0.35, 1., 0., 0.15, 0.56, 0.24, 1),
-        (0.35, 1., 0., 0.15, 0.56, 0.24, 1),
-    ] {
-        block(
-            0.,
-            0.,
-            0.,
-            w,
-            h,
-            d,
-            m,
-            0.,
-            Some(Part::Pilot(Vec3::new(x, y, z))),
-        );
-    }
+    });
     c.insert_resource(Palette(pal));
     c.spawn((
         DirectionalLight {
@@ -541,13 +398,7 @@ fn render(
     for (part, mut t, mut vis, mut m) in &mut parts {
         match *part {
             Part::Box(i, j) => {
-                let [x, z, w, d, h] = n.cfg.boxes[i];
-                let (y, s) = match j {
-                    0 => (h / 2., Vec3::new(w, h, d)),
-                    1 => (h - 0.045, Vec3::new(w + 0.008, 0.09, d + 0.008)),
-                    _ => (h - 0.15, Vec3::new(w + 0.01, 0.034, d + 0.01)),
-                };
-                let target = Transform::from_xyz(x, y, z).with_scale(s);
+                let target = crate_transform(n.cfg.boxes[i], j);
                 if *t != target {
                     *t = target
                 }
@@ -663,5 +514,216 @@ fn ui(
         if text.0 != value {
             text.0 = value;
         }
+    }
+}
+
+fn crate_transform([x, z, w, d, h]: [f32; 5], part: u8) -> Transform {
+    // The lid owns the top surface. Keep its top at the collision height.
+    let body = h - 0.09;
+    let (y, size) = match part {
+        0 => (body / 2., Vec3::new(w, body, d)),
+        1 => (h - 0.045, Vec3::new(w + 0.008, 0.09, d + 0.008)),
+        _ => (h - 0.15, Vec3::new(w + 0.01, 0.034, d + 0.01)),
+    };
+    Transform::from_xyz(x, y, z).with_scale(size)
+}
+
+fn scene_blocks(mut block: impl FnMut(f32, f32, f32, f32, f32, f32, usize, f32, Option<Part>)) {
+    macro_rules! b {
+        ($x:expr,$y:expr,$z:expr,$w:expr,$h:expr,$d:expr,$m:expr) => {
+            block($x, $y, $z, $w, $h, $d, $m, 0., None)
+        };
+    }
+    b!(0., -0.18, 0., 20., 0.36, 28., 0);
+    for i in -9..=9 {
+        b!(i as f32, 0.001, 0., 0.012, 0.002, 28., 3);
+    }
+    for i in -13..=13 {
+        b!(0., 0.003, i as f32, 20., 0.002, 0.012, 3);
+    }
+    for s in [-1., 1.] {
+        b!(0., 3.5, s * 14.15, 20., 7., 0.3, 1);
+        b!(s * 10.15, 3.5, 0., 0.3, 7., 28., 1);
+        b!(s * 9.96, 0.42, 0., 0.06, 0.84, 27.99, 2);
+        b!(s * 9.945, 4.7, 0., 0.09, 0.32, 27.99, 3);
+        b!(s * 6.25, 3.5, -10.5, 7.5, 7., 0.6, 1);
+        b!(s * 2.7, 2., -10.125, 0.4, 4., 0.15, 2);
+        b!(s * 1.98, 0.01, -11.8, 0.07, 0.02, 4., 7);
+        b!(s * 7., 0.98, -6.5, 4., 1.96, 7., 3);
+        b!(s * 7., 1.98, -6.5, 4.01, 0.04, 7., 1);
+        let a = 0.25f32.atan();
+        block(s * 7., 0.94, 1., 3.99, 0.116, 8.246, 1, a, None);
+        for x in [5.12, 8.88] {
+            block(s * x, 1.012, 1., 0.09, 0.012, 8.24, 2, a, None);
+        }
+        for n in 0..8 {
+            let z = n as f32 - 2.5;
+            block(s * 7., floor(7., z) + 0.01, z, 3.7, 0.01, 0.045, 3, a, None);
+        }
+        let col = if s < 0. { 4 } else { 5 };
+        for k in 0..7 {
+            b!(s * 7., 0.012, 5.6 + k as f32 * 0.8, 0.12, 0.01, 0.45, col);
+        }
+        b!(s * 7., 3.9, -10.15, 2.7, 3.55, 0.12, 2);
+        b!(s * 7., 5.72, -10.14, 2.7, 0.09, 0.14, col);
+        // Geometric A and B beacons
+        let rows = if s < 0. {
+            [14, 17, 17, 31, 17, 17, 17]
+        } else {
+            [30, 17, 17, 30, 17, 17, 30]
+        };
+        for (i, row) in rows.iter().enumerate() {
+            for j in 0..5 {
+                if row & (16 >> j) != 0 {
+                    b!(
+                        s * 7. + (j - 2) as f32 * 0.32,
+                        4.91 - i as f32 * 0.32,
+                        -10.06,
+                        0.32,
+                        0.32,
+                        0.06,
+                        col
+                    );
+                }
+            }
+        }
+        b!(s * 7., 2.024, -6., 2.8, 0.048, 2.8, 8);
+        block(
+            s * 7.,
+            2.056,
+            -6.,
+            2.5,
+            0.022,
+            2.5,
+            col,
+            0.,
+            Some(Part::Plate(if s < 0. { 0 } else { 1 })),
+        );
+        for n in 0..5 {
+            b!(s * 7., 2.07, -6.8 + n as f32 * 0.4, 1.7, 0.01, 0.055, 2);
+        }
+    }
+    for i in -2..=2 {
+        let z = i as f32 * 5.;
+        for s in [-1., 1.] {
+            b!(s * 9.92, 3.6, z, 0.18, 7.2, 0.38, 2);
+            b!(s * 9.79, 4., z, 0.08, 2., 0.12, 7);
+        }
+        b!(0., 7.1, z, 20., 0.36, 0.48, 2);
+        b!(0., 6.9, z, 8., 0.06, 0.16, 7);
+    }
+    b!(0., 5.5, -10.5, 5., 3., 0.6, 2);
+    block(0., 2., -10.5, 5., 4., 0.4, 3, 0., Some(Part::Door));
+    block(0., 4.22, -10.16, 4.6, 0.115, 0.15, 4, 0., Some(Part::Lamp));
+    for (i, row) in [0b1110111, 0b1010001, 0b1010010, 0b1010010, 0b1110010]
+        .iter()
+        .enumerate()
+    {
+        for j in 0..7 {
+            if row & (64 >> j) != 0 {
+                b!(
+                    (j - 3) as f32 * 0.24,
+                    5.95 - i as f32 * 0.24,
+                    -10.15,
+                    0.24,
+                    0.24,
+                    0.11,
+                    7
+                );
+            }
+        }
+    }
+    b!(0., 0.008, -12.7, 4.4, 0.016, 2.1, 6);
+    for i in 0..6 {
+        for j in 0..3 {
+            block(
+                0.,
+                0.,
+                0.,
+                1.,
+                1.,
+                1.,
+                [3, 1, 9][j],
+                0.,
+                Some(Part::Box(i, j as u8)),
+            );
+        }
+    }
+    for (x, y, z, w, h, d, m) in [
+        (0., 1., 0., 0.54, 0.75, 0.36, 2),
+        (0., 1.59, 0., 0.46, 0.44, 0.46, 1),
+        (0., 1.61, -0.23, 0.41, 0.17, 0.05, 8),
+        (0., 1.22, 0., 0.56, 0.12, 0.4, 5),
+        (-0.15, 0.35, 0., 0.21, 0.7, 0.26, 3),
+        (0.15, 0.35, 0., 0.21, 0.7, 0.26, 3),
+        (-0.35, 1., 0., 0.15, 0.56, 0.24, 1),
+        (0.35, 1., 0., 0.15, 0.56, 0.24, 1),
+    ] {
+        block(
+            0.,
+            0.,
+            0.,
+            w,
+            h,
+            d,
+            m,
+            0.,
+            Some(Part::Pilot(Vec3::new(x, y, z))),
+        );
+    }
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    // Compare co-oriented face planes, then check projected rectangles
+    // on both sets of edge axes. Opposite faces and shared edges are fine.
+    fn overlapping_faces(a: &Transform, b: &Transform) -> bool {
+        const EPS: f32 = 0.00005;
+        let delta = b.translation - a.translation;
+        let axes = |t: &Transform| Vec3::AXES.map(|axis| t.rotation * axis);
+        let (u, v) = (axes(a), axes(b));
+        let span = |axis: Vec3, basis: &[Vec3; 3], size: Vec3| {
+            (0..3).map(|k: usize| axis.dot(basis[k]).abs() * size[k] * 0.5).sum::<f32>()
+        };
+        // All scenery is either axis-aligned or tilted around X by the ramp angle.
+        (0..3).any(|i: usize| {
+            u[i].dot(v[i]) > 0.999999
+                && (delta.dot(u[i]).abs() - (a.scale[i] - b.scale[i]).abs() * 0.5).abs() < EPS
+                && (0..3).filter(|&j| j != i).all(|j| {
+                    [u[j], v[j]].into_iter().all(|axis| {
+                        delta.dot(axis).abs() + EPS < span(axis, &u, a.scale) + span(axis, &v, b.scale)
+                    })
+                })
+        })
+    }
+
+    #[test]
+    fn no_coplanar_faces_in_default_hangar() {
+        let layout = Layout::read(DEFAULT_CFG).unwrap();
+        let mut scene = Vec::new();
+        let mut pilot = Vec::new();
+        scene_blocks(|x, y, z, w, h, d, _, rx, part| {
+            let t = Transform::from_xyz(x, y, z)
+                .with_rotation(Quat::from_rotation_x(rx))
+                .with_scale(Vec3::new(w, h, d));
+            match part {
+                Some(Part::Box(i, j)) => scene.push(crate_transform(layout.boxes[i], j)),
+                Some(Part::Pilot(offset)) => pilot.push(t.with_translation(offset)),
+                _ => scene.push(t),
+            }
+        });
+        let mut conflicts = Vec::new();
+        for group in [&scene, &pilot] {
+            for (i, a) in group.iter().enumerate() {
+                for b in &group[..i] {
+                    if overlapping_faces(a, b) {
+                        conflicts.push((a.translation, b.translation));
+                    }
+                }
+            }
+        }
+        assert!(conflicts.is_empty(), "Coplanar faces: {conflicts:?}");
     }
 }
