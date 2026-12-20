@@ -71,7 +71,7 @@ impl Gun {
         let n = &mut g.net;
         let id = (!n.host) as usize;
         let live = input && n.arena.end == 0;
-        if captured && !mouse.pressed(MouseButton::Left) {
+        if captured && !mouse.pressed(MouseButton::Left) && !mouse.just_pressed(MouseButton::Left) {
             self.block_trigger = false
         }
         self.active |= moving || n.other.is_some_and(|p| p.z != 11. || p.x != 1.2);
