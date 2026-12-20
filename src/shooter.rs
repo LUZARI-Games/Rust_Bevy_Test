@@ -196,6 +196,7 @@ impl Gun {
 pub(super) struct Piece {
     actor: usize,
     joint: u8,
+    size: Vec3,
     pos: Vec3,
     rot: Quat,
 }
@@ -246,6 +247,7 @@ pub fn build(
                 Piece {
                     actor,
                     joint,
+                    size: s.into(),
                     pos: p.into(),
                     rot: Quat::from_rotation_x(angle),
                 },
@@ -443,6 +445,19 @@ pub fn build(
                 true,
             );
         }
+        // Camera-facing exclamation mark with a dark outline for bright walls.
+        for (height, length) in [(0.088, 0.11), (0.37, 0.32)] {
+            part(
+                7,
+                0,
+                [0., height, -0.018],
+                [0.155, length + 0.048, 0.018],
+                0.,
+                false,
+            );
+            part(7, 10, [0., height, 0.], [0.11, length, 0.016], 0., false);
+            part(8, 11, [0., height, 0.], [0.11, length, 0.016], 0., false);
+        }
         part(
             5,
             0,
@@ -558,20 +573,38 @@ pub fn animate(
             t.rotation = rot * p.rot;
         } else {
             let g = a.guards[p.actor];
-            let aimed = g.state == STOP || g.state == ARREST || g.state == FIRE;
+            if matches!(p.joint, 7 | 8) {
+                let show = match g.state {
+                    STOP => p.joint == 7,
+                    FINAL_WARNING => p.joint == 8 || p.pos.z < 0.,
+                    _ => false,
+                };
+                *vis = if show && a.end == 0 {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+                let anchor = g.pos + Vec3::Y * 1.94;
+                let scale = (anchor.distance(camera.translation) / 6.).clamp(0.68, 2.4);
+                t.translation = anchor + camera.rotation * (p.pos * scale);
+                t.rotation = camera.rotation;
+                t.scale = p.size * scale;
+                continue;
+            }
+            let aimed = matches!(g.state, FINAL_WARNING | FIRE);
             *vis = if (p.joint == 6 && g.flash <= 0.) || (p.joint >= 5 && !aimed) {
                 Visibility::Hidden
             } else {
                 Visibility::Visible
             };
-            let wave = if g.state == STOP || g.state == FIRE || g.hp <= 0 {
+            let wave = if matches!(g.state, STOP | FINAL_WARNING | FIRE) || g.hp <= 0 {
                 0.
             } else {
                 g.stride.sin() * 0.46
             };
             let (pivot, angle) = match p.joint {
                 1 | 2 => (0.87, if p.joint == 1 { wave } else { -wave }),
-                3 => (1.32, -wave * 0.72),
+                3 => (1.32, if g.state == STOP { 2.28 } else { -wave * 0.72 }),
                 4..=6 => (
                     1.32,
                     if aimed {
@@ -622,8 +655,12 @@ fn message(game: &Game, gun: &Gun, m: &Menu) -> String {
     }
     match a.warning(id) {
         STOP => t(
-            "Guard: Hey! Stop!    /    Stand still",
-            "Wache: Halt!    /    Stehen bleiben",
+            "Guard: Hey! Stop right there. Who are you?",
+            "Wache: Hey! Stehen bleiben! Wer bist du?",
+        ),
+        FINAL_WARNING => t(
+            "Guard: Last warning! Stop or I will shoot!",
+            "Wache: Letzte Warnung! Halt oder ich schiesse!",
         ),
         ARREST => t(
             "Guard: You're trespassing. Hands up!",

@@ -8,6 +8,10 @@ pub const STOP: u8 = 2;
 pub const ARREST: u8 = 3;
 pub const FIRE: u8 = 4;
 pub const DEAD: u8 = 5;
+pub const FINAL_WARNING: u8 = 6;
+const CHALLENGE_TIME: f32 = 3.;
+const FINAL_TIME: f32 = 2.5;
+const MOVEMENT_TOLERANCE: f32 = 0.65;
 pub const MAG: [u8; 2] = [30, 12];
 pub const DAMAGE: [i32; 2] = [25, 50];
 pub const RATE: [f32; 2] = [0.095, 0.26];
@@ -34,7 +38,7 @@ pub struct Guard {
     clock: f32,
     target: usize,
     hold: Vec3,
-    angry: bool,
+    motion: f32,
     way: Vec3,
     repath: f32,
     shots: u32,
@@ -263,7 +267,6 @@ impl Arena {
                 if sees(eye, o, c, open)
                     && (g.state >= STOP || forward(g.yaw).dot((o - eye).normalize_or_zero()) > 0.3)
                 {
-                    g.angry = true;
                     if g.state != FIRE {
                         g.set(FIRE, 0.35)
                     }
@@ -290,7 +293,7 @@ impl Arena {
             g.hp -= DAMAGE[s.weapon] * if head { 2 } else { 1 };
             g.hurt = 0.13;
             g.target = id;
-            g.angry = true;
+
             if g.hp <= 0 {
                 g.set(DEAD, 0.)
             } else if g.state != FIRE {
@@ -330,41 +333,55 @@ impl Arena {
                 .find(|&k| players[k].is_some_and(visible));
             if let Some(k) = target {
                 let p = feet(players[k].unwrap());
-                if self.hostile[k] && g.target == k && matches!(g.state, STOP | ARREST) {
+                if self.hostile[k]
+                    && g.target == k
+                    && matches!(g.state, STOP | ARREST | FINAL_WARNING)
+                {
                     g.set(FIRE, 0.42);
                 }
                 let v = p - g.pos;
                 if g.state <= SEARCH || g.target != k {
                     g.target = k;
                     g.hold = p;
-                    if g.angry || self.hostile[k] {
+                    if self.hostile[k] {
                         g.set(FIRE, 0.45)
                     } else {
-                        g.set(STOP, 1.65)
+                        g.motion = 0.;
+                        g.set(STOP, CHALLENGE_TIME)
                     }
                 }
                 g.goal = p;
                 g.yaw = yaw(v);
-                if g.state == STOP {
-                    if g.clock > 1.1 {
-                        g.hold = p
-                    } else if p.distance(g.hold) > 0.42 {
-                        g.angry = true;
-                        self.hostile[k] = true;
-                        g.set(FIRE, 0.28)
-                    } else if g.clock <= 0. {
-                        g.set(ARREST, 0.8)
+                // Only recent movement counts. The player can stop at any point
+                // during the challenge, even after initially running past a guard.
+                if matches!(g.state, STOP | FINAL_WARNING) {
+                    if p.distance(g.hold) > 0.18 {
+                        g.hold = p;
+                        g.motion = 0.48;
+                    } else {
+                        g.motion = (g.motion - dt).max(0.);
+                    }
+                    if g.clock <= 0. {
+                        g.hold = p;
+                        if g.motion <= 0. {
+                            g.set(ARREST, 2.);
+                        } else if g.state == STOP {
+                            g.set(FINAL_WARNING, FINAL_TIME);
+                        } else {
+                            self.hostile[k] = true;
+                            g.set(FIRE, 0.65);
+                        }
                     }
                 }
                 if g.state == ARREST {
-                    if p.distance(g.hold) > 0.42 {
-                        g.angry = true;
-                        self.hostile[k] = true;
-                        g.set(FIRE, 0.28)
+                    if p.distance(g.hold) > MOVEMENT_TOLERANCE {
+                        g.hold = p;
+                        g.motion = 0.48;
+                        g.set(FINAL_WARNING, FINAL_TIME);
                     } else if v.length() < 1.45 && g.clock <= 0. {
-                        self.end = 2
+                        self.end = 2;
                     } else if v.length() >= 1.45 {
-                        g.go(p, 2.1, dt, c)
+                        g.go(p, 1.55, dt, c);
                     }
                 }
                 if g.state == FIRE && g.clock <= 0. {
@@ -382,9 +399,7 @@ impl Arena {
                 }
             } else {
                 if g.state >= STOP {
-                    if g.state == ARREST || (g.state == STOP && g.clock < 1.1) {
-                        g.angry = true
-                    }
+                    // Breaking line of sight alone is not a reason to fire.
                     g.set(SEARCH, 7.)
                 }
                 if g.state == SEARCH {
@@ -470,7 +485,7 @@ impl Arena {
             g.stride = read!();
             g.target = read!();
             if g.target > 1
-                || g.state > DEAD
+                || g.state > FINAL_WARNING
                 || !g.pos.is_finite()
                 || g.pos.length() > 30.
                 || ![g.yaw, g.flash, g.fall, g.hurt, g.stride]
@@ -487,7 +502,12 @@ impl Arena {
             .iter()
             .filter(|g| g.hp > 0 && g.target == id)
             .map(|g| g.state)
-            .max()
+            .max_by_key(|s| match *s {
+                FIRE => 10,
+                FINAL_WARNING => 9,
+                STOP => 8,
+                other => other,
+            })
             .unwrap_or(0)
     }
 }
@@ -538,16 +558,41 @@ mod tests {
     }
     #[test]
     fn stop_or_run() {
-        for run in [true, false] {
+        for stop_at in [0, 70, 165, 650] {
             let (mut a, c, mut p) = setup();
-            for i in 0..650 {
-                if run && i == 50 {
-                    p.x += 0.7
+            for guard in &mut a.guards[1..] {
+                guard.hp = 0;
+            }
+            for i in 0..900 {
+                if i < stop_at {
+                    p.x = -1.2 + (i as f32 * 0.095).sin();
                 }
                 a.step([Some(p), None], 0.025, &c, false);
+                if i < 220 {
+                    assert_eq!(a.hp[0], 100);
+                }
+                if i == 130 && stop_at > 130 {
+                    assert_eq!(a.warning(0), FINAL_WARNING);
+                }
             }
-            assert_eq!(a.end, if run { 1 } else { 2 });
+            assert_eq!(a.end, if stop_at == 650 { 1 } else { 2 });
+            if stop_at < 650 {
+                assert_eq!(a.hp[0], 100);
+            }
         }
+    }
+    #[test]
+    fn occlusion_does_not_skip_challenge() {
+        let (mut a, mut c, p) = setup();
+        for _ in 0..90 {
+            a.step([Some(p), None], 0.025, &c, false);
+        }
+        c.boxes[0] = [p.x, 9., 1., 1., 2.];
+        a.step([Some(p), None], 0.025, &c, false);
+        assert_eq!(a.guards[0].state, SEARCH);
+        c.boxes[0][4] = 0.5;
+        a.step([Some(p), None], 0.025, &c, false);
+        assert_eq!(a.guards[0].state, STOP);
     }
     #[test]
     fn pistol_and_snapshot() {
