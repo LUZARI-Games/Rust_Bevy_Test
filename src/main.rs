@@ -1,3 +1,5 @@
+mod options;
+use options::{Menu, Page};
 mod sim;
 use bevy::{
     input::mouse::AccumulatedMouseMotion,
@@ -43,7 +45,7 @@ fn update_key(keys: Res<ButtonInput<KeyCode>>, mut p: ResMut<Patch>, mut g: ResM
     use std::process::Command;
     if p.worker.as_ref().is_some_and(|x| x.is_finished()) {
         let status = p.worker.take().unwrap().join().unwrap_or_default();
-        eprintln!("Update: {status}");
+        eprintln!("Update: {}", options::status(&status, false));
         if status == "RESTART" {
             let err = Command::new(g.path.with_file_name("hangar07"))
                 .args(std::env::args_os().skip(1))
@@ -95,23 +97,21 @@ fn main() {
     }
     let arg = std::env::args().nth(1);
     if arg.as_deref() == Some("--help") {
-        println!("Host: ./hangar07   |   Gast: ./hangar07 192.168.1.10   |   UDP 37007");
+        println!("Host: ./hangar07   |   Guest: ./hangar07 192.168.1.10   |   UDP 37007");
         return;
     }
     let server = arg.map(|ip| {
         SocketAddr::from((
-            ip.parse::<Ipv4Addr>()
-                .expect("IPv4-Adresse des Hosts angeben"),
+            ip.parse::<Ipv4Addr>().expect("Enter the host IPv4 address"),
             PORT,
         ))
     });
-    let net = Link::new(server, PORT).expect(
-        "UDP nicht verfügbar. Läuft der Host schon? Gast mit ./hangar07 127.0.0.1 starten.",
-    );
+    let net = Link::new(server, PORT)
+        .expect("UDP unavailable. If hosting already, join with ./hangar07 127.0.0.1");
     let title = if net.host {
         "HANGAR 07    /    HOST"
     } else {
-        "HANGAR 07    /    GAST"
+        "HANGAR 07    /    GUEST"
     };
     let path = std::env::current_exe()
         .unwrap()
@@ -130,7 +130,7 @@ fn main() {
         }))
         .insert_resource(Game {
             net,
-            path,
+            path: path.clone(),
             checked: Instant::now() - std::time::Duration::from_secs(2),
             bad: false,
             revision: 0,
@@ -143,9 +143,23 @@ fn main() {
             brightness: 550.,
             ..default()
         })
+        .insert_resource(Menu::load(path.with_file_name("preferences.ini")))
         .init_resource::<Patch>()
         .add_systems(Startup, build)
-        .add_systems(Update, (update_key, tick, render, ui).chain())
+        .add_systems(
+            Update,
+            (
+                options::input,
+                options::graphics,
+                update_key,
+                tick,
+                render,
+                ui,
+                options::draw,
+            )
+                .chain(),
+        )
+        .add_systems(Last, options::pace)
         .run();
 }
 fn build(
@@ -407,6 +421,7 @@ fn build(
     }
 }
 fn tick(
+    menu: Res<Menu>,
     mut game: ResMut<Game>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
     window: Single<&Window>,
@@ -432,7 +447,7 @@ fn tick(
     if keys.just_pressed(KeyCode::F1) {
         g.hud = !g.hud
     }
-    if keys.just_pressed(KeyCode::KeyR) && n.host {
+    if menu.page == Page::Off && keys.just_pressed(KeyCode::KeyR) && n.host {
         n.reset();
         g.pitch = 0.;
     }
@@ -441,11 +456,11 @@ fn tick(
         g.revision += 1;
         println!("LIVE {} / {:?}", g.revision, n.cfg);
     }
-    if mouse.just_pressed(MouseButton::Left) && window.focused {
+    if menu.page == Page::Off && mouse.just_pressed(MouseButton::Left) && window.focused {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }
-    if keys.just_pressed(KeyCode::Escape) || !window.focused {
+    if menu.page != Page::Off || !window.focused {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
     }
@@ -453,12 +468,12 @@ fn tick(
     let dt = time.delta_secs().min(0.1);
     let mut dir = Vec3::ZERO;
     let mut jump = false;
-    if window.focused {
+    if window.focused && menu.page == Page::Off && !menu.changed_page {
         let axis = |a, b| keys.pressed(a) as i8 as f32 - keys.pressed(b) as i8 as f32;
         let delta = if cursor.visible {
             Vec2::ZERO
         } else {
-            motion.delta * 0.0021
+            motion.delta * 0.0021 * (menu.prefs.sensitivity as f32 / 100.)
         };
         p.yaw += axis(KeyCode::ArrowLeft, KeyCode::ArrowRight) * dt * 2. - delta.x;
         g.pitch = (g.pitch + axis(KeyCode::ArrowUp, KeyCode::ArrowDown) * dt * 1.6 - delta.y)
@@ -559,6 +574,7 @@ fn render(
     }
 }
 fn ui(
+    menu: Res<Menu>,
     patch: Res<Patch>,
     g: Res<Game>,
     cursor: Single<&CursorOptions>,
@@ -575,57 +591,72 @@ fn ui(
     }
     let n = &g.net;
     for (h, mut text, mut vis) in &mut texts {
-        *vis = if g.hud {
+        *vis = if g.hud && menu.page == Page::Off {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        let t = |a: &'static str, b: &'static str| menu.prefs.tr(a, b);
         let value = match h.0 {
             0 => {
                 let pads = n.pads();
                 let msg = if n.won {
-                    "Ziel erreicht!   /   R am Host startet neu"
+                    t(
+                        "Cleared!   /   Host: R to restart",
+                        "Ziel erreicht!   /   R am Host startet neu",
+                    )
                 } else if n.open {
-                    "Tor offen   /   Beide ins Ziel"
+                    t(
+                        "Gate open   /   Both enter the exit",
+                        "Tor offen   /   Beide ins Ziel",
+                    )
                 } else if pads[0] {
-                    "A aktiv   /   B besetzen"
+                    t("A active   /   Stand on B", "A aktiv   /   B besetzen")
                 } else if pads[1] {
-                    "B aktiv   /   A besetzen"
+                    t("B active   /   Stand on A", "B aktiv   /   A besetzen")
                 } else {
-                    "Beide Platten gleichzeitig besetzen"
+                    t(
+                        "Stand on both pads together",
+                        "Beide Platten gleichzeitig besetzen",
+                    )
                 };
                 format!(
                     "HANGAR  07   /   {}   /   v{}\n{}",
-                    if n.host { "HOST" } else { "GAST" },
+                    if n.host { "HOST" } else { t("GUEST", "GAST") },
                     env!("CARGO_PKG_VERSION"),
                     msg
                 )
             }
             1 => format!(
-                "{}     /     {} FPS\n{}     /     {:.1} m/s",
+                "{}{}\n{}     /     {:.1} m/s",
                 if n.other.is_some() {
                     "2 / 2"
                 } else if n.host {
                     "1 / 2"
                 } else {
-                    "Verbinde ..."
+                    t("Connecting ...", "Verbinde ...")
                 },
-                stat.2,
+                if menu.prefs.fps {
+                    format!("    /    {} FPS", stat.2)
+                } else {
+                    String::new()
+                },
                 if g.bad {
-                    "CFG FEHLER".to_string()
+                    t("CFG ERROR", "CFG FEHLER").to_string()
                 } else {
                     format!("LIVE {:02}", g.revision)
                 },
                 n.cfg.speed
             ),
             2 => format!(
-                "{}   WASD   Shift   Leertaste   F1 HUD   U Update   {}",
+                "{}   WASD   Shift   {}   F1 HUD   U Update   {}",
                 if cursor.visible {
-                    "Klick  Maus fangen"
+                    t("Click to look", "Klick  Maus fangen")
                 } else {
-                    "Esc  Maus freigeben"
+                    t("Esc  Menu", "Esc  Menue")
                 },
-                patch.status
+                t("Space", "Leertaste"),
+                options::status(&patch.status, menu.prefs.de)
             ),
             _ => continue,
         };

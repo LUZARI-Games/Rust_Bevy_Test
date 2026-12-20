@@ -1,6 +1,6 @@
 [package]
 name = "hangar07"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = ["default_app","bevy_winit","x11","multi_threaded","default_font","3d_api","bevy_pbr","bevy_core_pipeline","ui_bevy_render"] }
