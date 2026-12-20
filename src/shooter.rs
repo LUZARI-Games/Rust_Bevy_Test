@@ -656,7 +656,7 @@ fn message(game: &Game, gun: &Gun, m: &Menu) -> String {
     match a.warning(id) {
         STOP => t(
             "Guard: Hey! Stop right there. Who are you?",
-            "Wache: Hey! Stehen bleiben! Wer bist du?",
+            "Wache: Hey, Stopp! Wer bist du?",
         ),
         FINAL_WARNING => t(
             "Guard: Last warning! Stop or I will shoot!",
@@ -667,7 +667,10 @@ fn message(game: &Game, gun: &Gun, m: &Menu) -> String {
             "Wache: Du hast hier nichts verloren! Haende hoch!",
         ),
         SEARCH => t("Guard: What was that?", "Wache: Was war das?"),
-        FIRE => t("UNDER FIRE", "UNTER BESCHUSS"),
+        FIRE => t(
+            "Guard: Open fire!    /    UNDER FIRE",
+            "Wache: Feuer frei!    /    UNTER BESCHUSS",
+        ),
         _ => {
             if gun.reload > 0. {
                 t("RELOADING", "NACHLADEN")
@@ -679,12 +682,14 @@ fn message(game: &Game, gun: &Gun, m: &Menu) -> String {
     .into()
 }
 pub fn overlay(
+    mut dialogue: Local<Dialogue>,
     game: Res<Game>,
     gun: Res<Gun>,
     menu: Res<Menu>,
     mut panel: Query<(&Feedback, &mut BackgroundColor, &mut Visibility)>,
     mut notice: Single<&mut Text, With<Notice>>,
 ) {
+    dialogue.update(&game, menu.prefs.de);
     let msg = message(&game, &gun, &menu);
     if notice.0 != msg {
         notice.0 = msg;
@@ -717,93 +722,73 @@ pub fn overlay(
         };
     }
 }
-mod sounds {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-        sync::{
-            mpsc::{sync_channel, SyncSender},
-            OnceLock,
-        },
-    };
-    pub fn play(kind: u8) {
-        static TX: OnceLock<SyncSender<u8>> = OnceLock::new();
-        let _ = TX
-            .get_or_init(|| {
-                let (tx, rx) = sync_channel::<u8>(16);
-                std::thread::spawn(move || {
-                    let mut seed = 17u32;
-                    let samples: Vec<Vec<f32>> = (0..5)
-                        .map(|k| {
-                            (0..4800)
-                                .map(|i| {
-                                    let t = i as f32 / 24000.;
-                                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                                    let n = seed as f32 / u32::MAX as f32 * 2. - 1.;
-                                    let (f, vol, decay) = [
-                                        (120., 0.31, 32.),
-                                        (92., 0.39, 26.),
-                                        (820., 0.11, 100.),
-                                        (165., 0.14, 25.),
-                                        (1570., 0.09, 36.),
-                                    ][k];
-                                    let tone = (std::f32::consts::TAU * f * t).sin();
-                                    vol * (-decay * t).exp()
-                                        * (if k == 4 { tone } else { 0.6 * tone + n })
-                                })
-                                .collect()
-                        })
-                        .collect();
-                    while let Ok(first) = rx.recv() {
-                        let mut child = match Command::new("pacat")
-                            .args([
-                                "--playback",
-                                "--raw",
-                                "--format=s16le",
-                                "--rate=24000",
-                                "--channels=1",
-                                "--latency-msec=35",
-                            ])
-                            .stdin(Stdio::piped())
-                            .stderr(Stdio::null())
-                            .spawn()
-                        {
-                            Ok(v) => v,
-                            Err(_) => return,
-                        };
-                        let mut voices = vec![(first, 0usize)];
-                        let mut idle = 0;
-                        while idle < 180 {
-                            for k in rx.try_iter() {
-                                voices.push((k, 0))
-                            }
-                            if voices.is_empty() {
-                                idle += 1
-                            } else {
-                                idle = 0
-                            }
-                            let mut chunk = [0u8; 480];
-                            for dst in chunk.chunks_exact_mut(2) {
-                                let mut x = 0.0_f32;
-                                for (k, i) in &mut voices {
-                                    x += samples[*k as usize][*i];
-                                    *i += 1;
-                                }
-                                dst.copy_from_slice(
-                                    &((x.clamp(-1., 1.) * 28000.) as i16).to_le_bytes(),
-                                );
-                            }
-                            voices.retain(|v| v.1 < 4800);
-                            if child.stdin.as_mut().unwrap().write_all(&chunk).is_err() {
-                                break;
-                            }
-                        }
-                        drop(child.stdin.take());
-                        let _ = child.wait();
-                    }
-                });
-                tx
-            })
-            .try_send(kind);
+
+#[path = "sounds.rs"]
+mod sounds;
+
+#[derive(Default)]
+pub(super) struct Dialogue {
+    current: Option<(u32, bool, usize, u8)>,
+    speaker: usize,
+}
+
+impl Dialogue {
+    fn update(&mut self, game: &Game, de: bool) {
+        let n = &game.net;
+        let a = &n.arena;
+        let local = (!n.host) as usize;
+        let listener = feet(n.me);
+        // Prioritize calls directed at this listener; the partner's calls are audible too.
+        let target = if a.warning(local) != PATROL {
+            local
+        } else {
+            1 - local
+        };
+        let state = a.warning(target);
+        let key = (n.epoch, de, target, state);
+        let line = match state {
+            STOP => Some(0),
+            FINAL_WARNING => Some(1),
+            ARREST => Some(2),
+            SEARCH => Some(3),
+            FIRE => Some(4),
+            _ => None,
+        };
+        let Some(line) = line.filter(|_| a.end == 0) else {
+            if self.current.take().is_some() {
+                sounds::quiet()
+            }
+            return;
+        };
+        if self.current != Some(key) {
+            self.speaker = a
+                .guards
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.state == state && g.hp > 0 && g.target == target)
+                .min_by(|(_, x), (_, y)| {
+                    x.pos
+                        .distance_squared(listener)
+                        .total_cmp(&y.pos.distance_squared(listener))
+                })
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+        }
+        let speaker = a.guards[self.speaker];
+        if speaker.hp <= 0 {
+            sounds::quiet();
+            self.current = None;
+            return;
+        }
+        let relative = Quat::from_rotation_y(-n.me.yaw) * (speaker.pos - listener);
+        sounds::position(
+            relative.length(),
+            relative.xz().normalize_or_zero().x,
+            relative.z > 0.,
+        );
+        if self.current != Some(key) {
+            self.current = Some(key);
+            sounds::say(self.speaker, de, line);
+        }
     }
 }

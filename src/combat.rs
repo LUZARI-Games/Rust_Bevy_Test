@@ -36,7 +36,7 @@ pub struct Guard {
     goal: Vec3,
     back: bool,
     clock: f32,
-    target: usize,
+    pub target: usize,
     hold: Vec3,
     motion: f32,
     way: Vec3,
